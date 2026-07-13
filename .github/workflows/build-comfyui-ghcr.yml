@@ -59,7 +59,19 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build and push
+      # The comfyui derivative Dockerfile's own build context
+      # (derivatives/pytorch/derivatives/comfyui) only overlays
+      # provisioner_comfyui/ (the ComfyUI-specific extension) onto the
+      # *official, already-built* PYTORCH_BASE image pulled from Docker Hub.
+      # The core provisioner package (ROOT/opt/instance-tools/lib/provisioner
+      # -- where a patch like fix/civitai-download-auth actually lives) comes
+      # from whatever's already baked into that upstream base image, built by
+      # vast.ai's own CI from vast-ai/base-image's main branch. A local patch
+      # to it here would silently never end up in the image without the
+      # second step below (confirmed by shelling into a launched instance and
+      # grepping for the patch: absent, despite the image otherwise being a
+      # verified-fresh pull of this exact build).
+      - name: Build ComfyUI derivative (intermediate, unpatched core provisioner)
         uses: docker/build-push-action@v6
         with:
           context: derivatives/pytorch/derivatives/comfyui
@@ -68,6 +80,25 @@ jobs:
           build-args: |
             PYTORCH_BASE=${{ env.PYTORCH_BASE }}
             COMFYUI_REF=${{ env.COMFYUI_REF }}
+          tags: ghcr.io/${{ github.repository_owner }}/comfyui:${{ env.IMAGE_TAG }}-intermediate
+
+      - name: Write provisioner-overlay Dockerfile
+        run: |
+          cat > overlay.Dockerfile <<'EOF'
+          ARG BASE_IMAGE
+          FROM ${BASE_IMAGE}
+          COPY ROOT/opt/instance-tools/lib/provisioner /opt/instance-tools/lib/provisioner
+          EOF
+
+      - name: Overlay this checkout's core provisioner and push final image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: overlay.Dockerfile
+          platforms: linux/amd64
+          push: true
+          build-args: |
+            BASE_IMAGE=ghcr.io/${{ github.repository_owner }}/comfyui:${{ env.IMAGE_TAG }}-intermediate
           # Two tags: the stable one for convenience, and a SHA-suffixed one
           # that's unique per build. civitai-fix alone is a mutable tag, and
           # vast-ai-manager prefers re-launching on a machine it's already
