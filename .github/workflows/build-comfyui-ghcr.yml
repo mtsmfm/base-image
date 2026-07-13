@@ -11,8 +11,8 @@
 # owner's ghcr.io namespace (Settings -> Actions -> General -> Workflow
 # permissions must allow "Read and write permissions" for this to succeed).
 #
-# Runs on push to fix/civitai-download-auth, or manually (workflow_dispatch)
-# with overridable inputs, from the Actions tab on your fork.
+# Runs on push to any branch, or manually (workflow_dispatch) with overridable
+# inputs, from the Actions tab on your fork.
 
 name: Build ComfyUI Image (personal ghcr.io verification build)
 
@@ -68,9 +68,20 @@ jobs:
           build-args: |
             PYTORCH_BASE=${{ env.PYTORCH_BASE }}
             COMFYUI_REF=${{ env.COMFYUI_REF }}
-          tags: ghcr.io/${{ github.repository_owner }}/comfyui:${{ env.IMAGE_TAG }}
+          # Two tags: the stable one for convenience, and a SHA-suffixed one
+          # that's unique per build. civitai-fix alone is a mutable tag, and
+          # vast-ai-manager prefers re-launching on a machine it's already
+          # used (the pull cache is the whole point) -- so re-pushing the
+          # same tag can silently leave a host serving an old cached image
+          # under that name instead of re-pulling. Point at the SHA tag to
+          # guarantee a fresh pull.
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/comfyui:${{ env.IMAGE_TAG }}
+            ghcr.io/${{ github.repository_owner }}/comfyui:${{ env.IMAGE_TAG }}-${{ github.sha }}
 
       - name: Image reference
         run: |
           echo "Pushed: ghcr.io/${{ github.repository_owner }}/comfyui:${{ env.IMAGE_TAG }}"
+          echo "       ghcr.io/${{ github.repository_owner }}/comfyui:${{ env.IMAGE_TAG }}-${{ github.sha }}"
+          echo "Use the SHA-suffixed tag to guarantee a fresh pull (see build-args step)."
           echo "Make the package public (or add a registry pull secret) before launching a vast.ai instance from it — Settings -> Packages on your fork."
